@@ -1,0 +1,254 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'localeCode', 'printEdition', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'localeCode', 'printEdition', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.role is string
+        && data.role in ['student', 'teacher', 'parent']
+        && data.localeCode is string
+        && data.localeCode in ['en-GB', 'en-US', 'fr', 'es', 'yo', 'ar']
+        && data.printEdition is string
+        && data.printEdition in ['student', 'teacher']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLearningProgress(data, userId) {
+      return data.keys().hasAll(['ownerId', 'readModules', 'quizScores', 'bestWpm', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'readModules', 'quizScores', 'bestWpm', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.readModules is list
+        && data.readModules.size() <= 25
+        && (data.readModules.size() == 0 || (data.readModules[0] is string && data.readModules[0].size() <= 24))
+        && data.quizScores is map
+        && data.quizScores.keys().size() <= 25
+        && isNumberInRange(data.bestWpm, 0, 300)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClassroomStudent(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'classGroup',
+          'attendance',
+          'practicals',
+          'assignments',
+          'moduleTests',
+          'finalExam',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'classGroup',
+          'attendance',
+          'practicals',
+          'assignments',
+          'moduleTests',
+          'finalExam',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.classGroup is string
+        && data.classGroup.size() >= 1
+        && data.classGroup.size() <= 24
+        && isNumberInRange(data.attendance, 0, 10)
+        && isNumberInRange(data.practicals, 0, 30)
+        && isNumberInRange(data.assignments, 0, 10)
+        && isNumberInRange(data.moduleTests, 0, 20)
+        && isNumberInRange(data.finalExam, 0, 30)
+        && data.note is string
+        && data.note.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCertificate(data, verifyCode) {
+      return data.keys().hasAll([
+          'ownerId',
+          'verifyCode',
+          'studentName',
+          'institution',
+          'instructor',
+          'level',
+          'certNo',
+          'dateStr',
+          'issuedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'verifyCode',
+          'studentName',
+          'institution',
+          'instructor',
+          'level',
+          'certNo',
+          'dateStr',
+          'issuedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.verifyCode is string
+        && data.verifyCode == verifyCode
+        && data.verifyCode.size() == 14
+        && data.verifyCode.matches('^JCMA-L[1-4]-[A-F0-9]{6}$')
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 80
+        && data.institution is string
+        && data.institution.size() >= 1
+        && data.institution.size() <= 100
+        && data.instructor is string
+        && data.instructor.size() <= 80
+        && isNumberInRange(data.level, 1, 4)
+        && data.certNo is string
+        && data.certNo.size() >= 1
+        && data.certNo.size() <= 40
+        && data.dateStr is string
+        && data.dateStr.size() == 10
+        && data.dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.issuedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'localeCode', 'printEdition', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Personal learning progress snapshot (docId == 'state')
+      match /progress/{docId} {
+        allow get: if isValidId(userId) && docId == 'state' && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && docId == 'state'
+          && isOwner(userId)
+          && isValidLearningProgress(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && docId == 'state'
+          && isOwner(userId)
+          && isValidLearningProgress(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['readModules', 'quizScores', 'bestWpm', 'updatedAt']);
+        allow delete: if isValidId(userId) && docId == 'state' && isOwner(userId);
+      }
+
+      // Teacher/Parent private classroom gradebook roster
+      match /students/{studentId} {
+        allow get: if isValidId(userId) && isValidId(studentId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(studentId)
+          && isOwner(userId)
+          && isValidClassroomStudent(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(studentId)
+          && isOwner(userId)
+          && isValidClassroomStudent(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'classGroup',
+            'attendance',
+            'practicals',
+            'assignments',
+            'moduleTests',
+            'finalExam',
+            'note',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(studentId) && isOwner(userId);
+      }
+    }
+
+    // Publicly verifiable certificate registry (no PII; exact ID lookup only; no listing)
+    match /certificates/{verifyCode} {
+      allow get: if isValidId(verifyCode) && verifyCode.matches('^JCMA-L[1-4]-[A-F0-9]{6}$');
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(verifyCode)
+        && isValidCertificate(incoming(), verifyCode)
+        && incoming().issuedAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified()
+        && isValidId(verifyCode)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

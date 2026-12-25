@@ -33,12 +33,59 @@
   text-wrap: balance;
 }
 
+/* Accessibility Preferences */
+.a11y-dyslexic,
+.a11y-dyslexic body,
+.a11y-dyslexic h1,
+.a11y-dyslexic h2,
+.a11y-dyslexic h3,
+.a11y-dyslexic h4,
+.a11y-dyslexic .font-display {
+  font-family: "Atkinson Hyperlegible", ui-sans-serif, system-ui, sans-serif !important;
+  letter-spacing: 0.015em;
+}
+
+.a11y-scale-lg {
+  font-size: 112%;
+}
+
+.a11y-scale-xl {
+  font-size: 124%;
+}
+
+.a11y-contrast {
+  filter: invert(0.95) hue-rotate(180deg);
+}
+
+.a11y-contrast img,
+.a11y-contrast svg,
+.a11y-contrast iframe {
+  filter: invert(1) hue-rotate(180deg);
+}
+
 /* Crisp textbook print styling */
 @page {
-  margin: 12mm 12mm 14mm 12mm;
+  margin: 14mm 12mm 16mm 12mm;
+  @top-left {
+    content: "Junior Computer Mastery Academy · 2026 Edition";
+    font-size: 8pt;
+    color: #475569;
+  }
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-size: 8pt;
+    color: #475569;
+  }
 }
 
 @media print {
+  .a11y-contrast,
+  .a11y-contrast img,
+  .a11y-contrast svg,
+  .a11y-contrast iframe {
+    filter: none !important;
+  }
+
   html,
   body,
   #root {

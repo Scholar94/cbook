@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private learner or educator profile and accessibility preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "teacher", "parent"]
+        },
+        "localeCode": {
+          "type": "string",
+          "enum": ["en-GB", "en-US", "fr", "es", "yo", "ar"]
+        },
+        "printEdition": {
+          "type": "string",
+          "enum": ["student", "teacher"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "localeCode", "printEdition", "createdAt", "updatedAt"]
+    },
+    "LearningProgress": {
+      "title": "LearningProgress",
+      "description": "Compact per-user snapshot of read modules, quiz best scores, and typing best WPM.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "readModules": {
+          "type": "array",
+          "description": "List of completed module IDs (max 25)."
+        },
+        "quizScores": {
+          "type": "object",
+          "description": "Map from moduleId to { best: number, total: number } (max 25 keys)."
+        },
+        "bestWpm": {
+          "type": "number",
+          "description": "Personal best typing speed (0 to 300 WPM)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "readModules", "quizScores", "bestWpm", "updatedAt"]
+    },
+    "ClassroomStudent": {
+      "title": "ClassroomStudent",
+      "description": "Teacher-managed student assessment record inside the owner's private roster.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "classGroup": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "attendance": {
+          "type": "number",
+          "description": "Attendance score out of 10."
+        },
+        "practicals": {
+          "type": "number",
+          "description": "Practical work score out of 30."
+        },
+        "assignments": {
+          "type": "number",
+          "description": "Assignments score out of 10."
+        },
+        "moduleTests": {
+          "type": "number",
+          "description": "Module tests score out of 20."
+        },
+        "finalExam": {
+          "type": "number",
+          "description": "Final exam score out of 30."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "classGroup",
+        "attendance",
+        "practicals",
+        "assignments",
+        "moduleTests",
+        "finalExam",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VerifiedCertificate": {
+      "title": "VerifiedCertificate",
+      "description": "Publicly verifiable certificate record without personal email or private contact info.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "verifyCode": {
+          "type": "string",
+          "minLength": 14,
+          "maxLength": 14,
+          "pattern": "^JCMA-L[1-4]-[A-F0-9]{6}$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "institution": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "instructor": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "level": {
+          "type": "number",
+          "description": "Certificate level 1 to 4."
+        },
+        "certNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "verifyCode", "studentName", "institution", "instructor", "level", "certNo", "dateStr", "issuedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and display preferences accessible only to the authenticated owner."
+    },
+    "/users/{userId}/progress/{docId}": {
+      "schema": { "$ref": "#/entities/LearningProgress" },
+      "description": "User learning progress snapshot stored at docId='state'."
+    },
+    "/users/{userId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/ClassroomStudent" },
+      "description": "Private classroom gradebook entries belonging to the authenticated teacher or parent."
+    },
+    "/certificates/{verifyCode}": {
+      "schema": { "$ref": "#/entities/VerifiedCertificate" },
+      "description": "Verified certificates readable by exact verifyCode (no listing allowed)."
+    }
+  }
+}

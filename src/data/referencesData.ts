@@ -230,3 +230,36 @@ export const INDEX_ENTRIES = [
   { topic: 'Touchpad gestures', ref: 'Module 4, Chapter 2' },
   { topic: 'WPM speed targets', ref: 'Module 7, Chapter 3' },
 ];
+
+export const GENERAL_SHORTCUTS: [string, string][] = [
+  ['Ctrl + C', 'Copy the selected text, image, or file'],
+  ['Ctrl + V', 'Paste the copied or cut item'],
+  ['Ctrl + X', 'Cut (move) the selected item'],
+  ['Ctrl + Z', 'Undo the last action'],
+  ['Ctrl + Y', 'Redo an undone action'],
+  ['Ctrl + S', 'Save the current file or document'],
+  ['Ctrl + A', 'Select all items or text'],
+  ['Ctrl + P', 'Open the print dialog'],
+  ['Ctrl + F', 'Find a word or phrase on the page'],
+  ['Ctrl + N', 'Create a new window or file'],
+  ['Ctrl + K', 'Open Quick Search inside this academy'],
+  ['Alt + Tab', 'Switch quickly between open apps'],
+  ['F5', 'Refresh the browser page or start a slide show'],
+  ['Win + D', 'Show or hide the desktop'],
+  ['Win + E', 'Open File Explorer'],
+  ['Win + L', 'Lock the computer screen safely'],
+];
+
+export const WORD_SHORTCUTS: [string, string][] = [
+  ['Ctrl + B', 'Make selected text Bold'],
+  ['Ctrl + I', 'Make selected text Italic'],
+  ['Ctrl + U', 'Underline selected text'],
+  ['Ctrl + L', 'Align paragraph to the Left'],
+  ['Ctrl + E', 'Centre-align the paragraph'],
+  ['Ctrl + R', 'Align paragraph to the Right'],
+  ['Ctrl + J', 'Justify paragraph margins evenly'],
+  ['Ctrl + O', 'Open an existing document'],
+  ['Ctrl + Enter', 'Insert a clean Page Break'],
+  ['Ctrl + Shift + L', 'Apply a bulleted list'],
+];
+

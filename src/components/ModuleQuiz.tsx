@@ -1,36 +1,111 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, RotateCcw, XCircle } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { CheckCircle2, Eye, EyeOff, RotateCcw, Shuffle, XCircle } from 'lucide-react';
 import { ModuleAssessment } from '../types/textbook';
+import { PrintEdition } from '../data/i18n';
+
+export const QUIZ_SCORES_KEY = 'jcma_quiz_scores_v1';
 
 interface ModuleQuizProps {
   moduleNumber: number;
   moduleTitle: string;
   assessment: ModuleAssessment;
+  printEdition?: PrintEdition;
+  onScoreSaved?: (moduleNumber: number, score: number, total: number) => void;
 }
 
-export const ModuleQuiz: React.FC<ModuleQuizProps> = ({ moduleNumber, moduleTitle, assessment }) => {
+export const ModuleQuiz: React.FC<ModuleQuizProps> = ({
+  moduleNumber,
+  moduleTitle,
+  assessment,
+  printEdition = 'teacher',
+  onScoreSaved,
+}) => {
   const [selected, setSelected] = useState<Record<number, number>>({});
   const [submitted, setSubmitted] = useState(false);
   const [revealedShort, setRevealedShort] = useState<Record<number, boolean>>({});
   const [showGuide, setShowGuide] = useState(false);
+  const [order, setOrder] = useState<number[]>(() => assessment.mcqs.map((_, i) => i));
+  const [retryOnlyWrong, setRetryOnlyWrong] = useState(false);
+
+  const visibleIndices = useMemo(() => {
+    if (!retryOnlyWrong || !submitted) return order;
+    return order.filter((idx) => selected[idx] !== assessment.mcqs[idx].correctIndex);
+  }, [order, retryOnlyWrong, submitted, selected, assessment.mcqs]);
 
   const score = assessment.mcqs.reduce((acc, q, i) => (selected[i] === q.correctIndex ? acc + 1 : acc), 0);
   const answeredCount = Object.keys(selected).length;
 
+  const handleCheck = () => {
+    setSubmitted(true);
+    try {
+      const raw = localStorage.getItem(QUIZ_SCORES_KEY);
+      const map = raw ? JSON.parse(raw) : {};
+      const prev = map[moduleNumber] || { best: 0, total: assessment.mcqs.length };
+      map[moduleNumber] = {
+        latest: score,
+        best: Math.max(prev.best || 0, score),
+        total: assessment.mcqs.length,
+        updatedAt: new Date().toISOString().slice(0, 10),
+      };
+      localStorage.setItem(QUIZ_SCORES_KEY, JSON.stringify(map));
+    } catch {
+      // ignore storage errors
+    }
+    onScoreSaved?.(moduleNumber, score, assessment.mcqs.length);
+  };
+
   const handleReset = () => {
     setSelected({});
     setSubmitted(false);
+    setRetryOnlyWrong(false);
   };
+
+  const handleShuffle = () => {
+    const next = [...order];
+    for (let i = next.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [next[i], next[j]] = [next[j], next[i]];
+    }
+    setOrder(next);
+    setSelected({});
+    setSubmitted(false);
+    setRetryOnlyWrong(false);
+  };
+
+  const handleRetryWrong = () => {
+    const wrong = order.filter((idx) => selected[idx] !== assessment.mcqs[idx].correctIndex);
+    if (wrong.length === 0) return;
+    const nextSelected: Record<number, number> = {};
+    order.forEach((idx) => {
+      if (selected[idx] === assessment.mcqs[idx].correctIndex) nextSelected[idx] = selected[idx];
+    });
+    setSelected(nextSelected);
+    setOrder(wrong);
+    setSubmitted(false);
+    setRetryOnlyWrong(false);
+  };
+
+  const showPrintAnswers = printEdition === 'teacher';
 
   return (
     <section className="mt-10 pt-8 border-t border-slate-200 print-break-before">
-      <div className="mb-6">
-        <div className="text-xs font-semibold text-blue-700 mb-1">
-          Module {moduleNumber} Assessment · {moduleTitle}
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <div className="text-xs font-semibold text-blue-700 mb-1">
+            Module {moduleNumber} Assessment · {moduleTitle}
+          </div>
+          <h3 className="font-display text-2xl font-bold text-slate-900">
+            Exercises, Module Test {showPrintAnswers ? '& Marking Guide' : '(Student Workbook)'}
+          </h3>
         </div>
-        <h3 className="font-display text-2xl font-bold text-slate-900">
-          Exercises, Module Test &amp; Marking Guide
-        </h3>
+        <button
+          type="button"
+          onClick={handleShuffle}
+          className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+        >
+          <Shuffle className="w-3.5 h-3.5" />
+          Randomise Order
+        </button>
       </div>
 
       {/* Section A: Multiple Choice */}
@@ -38,7 +113,7 @@ export const ModuleQuiz: React.FC<ModuleQuizProps> = ({ moduleNumber, moduleTitl
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-3 border-b border-slate-100">
           <div>
             <h4 className="font-display text-lg font-semibold text-slate-900">
-              A. Multiple-Choice Questions ({assessment.mcqs.length} Questions)
+              A. Multiple-Choice Questions ({visibleIndices.length} Questions)
             </h4>
             <p className="text-sm text-slate-600">Choose the best answer for each question, then select Check Answers.</p>
           </div>
@@ -50,7 +125,8 @@ export const ModuleQuiz: React.FC<ModuleQuizProps> = ({ moduleNumber, moduleTitl
         </div>
 
         <ol className="space-y-6">
-          {assessment.mcqs.map((q, qIdx) => {
+          {visibleIndices.map((qIdx, displayPos) => {
+            const q = assessment.mcqs[qIdx];
             const userChoice = selected[qIdx];
             const isCorrect = submitted && userChoice === q.correctIndex;
             const isWrong = submitted && userChoice !== undefined && userChoice !== q.correctIndex;
@@ -58,7 +134,7 @@ export const ModuleQuiz: React.FC<ModuleQuizProps> = ({ moduleNumber, moduleTitl
             return (
               <li key={qIdx} className="print-avoid-break">
                 <p className="font-medium text-slate-900 text-[15px] mb-2.5">
-                  <span className="tabular-nums mr-1.5">{qIdx + 1}.</span>
+                  <span className="tabular-nums mr-1.5">{displayPos + 1}.</span>
                   {q.question}
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -115,14 +191,23 @@ export const ModuleQuiz: React.FC<ModuleQuizProps> = ({ moduleNumber, moduleTitl
         <div className="no-print mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => setSubmitted(true)}
+            onClick={handleCheck}
             className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium transition-colors cursor-pointer"
           >
             Check Answers ({answeredCount}/{assessment.mcqs.length})
           </button>
+          {submitted && score < assessment.mcqs.length && (
+            <button
+              type="button"
+              onClick={handleRetryWrong}
+              className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium transition-colors cursor-pointer"
+            >
+              Retry Wrong Answers ({assessment.mcqs.length - score})
+            </button>
+          )}
           <button
             type="button"
-            onClick={handleReset}
+            onClick={() => { setOrder(assessment.mcqs.map((_, i) => i)); handleReset(); }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -130,10 +215,12 @@ export const ModuleQuiz: React.FC<ModuleQuizProps> = ({ moduleNumber, moduleTitl
           </button>
         </div>
 
-        <div className="print-only mt-4 pt-3 border-t border-slate-200 text-xs text-slate-700">
-          <strong>MCQ Answer Key:</strong>{' '}
-          {assessment.mcqs.map((q, idx) => `${idx + 1}. ${String.fromCharCode(65 + q.correctIndex)}`).join(' · ')}
-        </div>
+        {showPrintAnswers && (
+          <div className="print-only mt-4 pt-3 border-t border-slate-200 text-xs text-slate-700">
+            <strong>Teacher MCQ Answer Key:</strong>{' '}
+            {assessment.mcqs.map((q, idx) => `${idx + 1}. ${String.fromCharCode(65 + q.correctIndex)}`).join(' · ')}
+          </div>
+        )}
       </div>
 
       {/* Section B: Short Answer */}
@@ -157,14 +244,18 @@ export const ModuleQuiz: React.FC<ModuleQuizProps> = ({ moduleNumber, moduleTitl
                   {isOpen ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   {isOpen ? 'Hide Model Answer' : 'Show Model Answer'}
                 </button>
-                {(isOpen) && (
+                {isOpen && (
                   <p className="mt-2 text-sm text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5">
                     <strong>Model Answer:</strong> {sa.answer}
                   </p>
                 )}
-                <p className="print-only mt-1 text-xs text-slate-600">
-                  <strong>Answer:</strong> {sa.answer}
-                </p>
+                {showPrintAnswers ? (
+                  <p className="print-only mt-1 text-xs text-slate-600">
+                    <strong>Answer:</strong> {sa.answer}
+                  </p>
+                ) : (
+                  <div className="print-only mt-2 border-b border-dashed border-slate-300 h-6" />
+                )}
               </li>
             );
           })}
@@ -212,7 +303,7 @@ export const ModuleQuiz: React.FC<ModuleQuizProps> = ({ moduleNumber, moduleTitl
           ))}
         </ol>
 
-        {(showGuide) && (
+        {showGuide && (
           <div className="mt-4 pt-4 border-t border-slate-200">
             <div className="text-xs font-semibold text-slate-700 mb-2">Teacher&apos;s Marking Guide</div>
             <ul className="list-disc pl-5 space-y-1 text-sm text-slate-700">
@@ -222,10 +313,13 @@ export const ModuleQuiz: React.FC<ModuleQuizProps> = ({ moduleNumber, moduleTitl
             </ul>
           </div>
         )}
-        <div className="print-only mt-3 pt-3 border-t border-slate-200 text-xs text-slate-700">
-          <strong>Marking Guide:</strong> {assessment.markingGuide.join(' | ')}
-        </div>
+        {showPrintAnswers && (
+          <div className="print-only mt-3 pt-3 border-t border-slate-200 text-xs text-slate-700">
+            <strong>Marking Guide:</strong> {assessment.markingGuide.join(' | ')}
+          </div>
+        )}
       </div>
     </section>
   );
 };
+

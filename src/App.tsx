@@ -11,6 +11,7 @@ import {
   Download,
   Menu,
   Printer,
+  Search,
   X,
 } from 'lucide-react';
 import { MODULES_1_4 } from './data/modules_1_4';
@@ -38,14 +39,36 @@ import { PortfolioView } from './components/PortfolioView';
 import { AssessmentExamView } from './components/AssessmentExamView';
 import { CertificatesView } from './components/CertificatesView';
 import { ReferenceView } from './components/ReferenceView';
+import { InteractiveLabsView } from './components/InteractiveLabsView';
+import { StandardsView } from './components/StandardsView';
+import { FlashcardsAndPlacement } from './components/FlashcardsAndPlacement';
+import { TeacherDashboardView } from './components/TeacherDashboardView';
+import { GlobalSearchModal, SearchHit } from './components/GlobalSearchModal';
+import { ReadAloudControl } from './components/ReadAloudControl';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { CloudSyncButton } from './components/AuthControls';
+import { useFirebaseAuth } from './components/AuthContext';
+import {
+  ensureUserProfile,
+  loadLearningProgress,
+  saveLearningProgress,
+  updateUserPreferences,
+} from './lib/cloudSync';
+import { QUIZ_SCORES_KEY } from './components/ModuleQuiz';
+import { LOCALES, LocaleCode, PrintEdition, UserRole } from './data/i18n';
+import { STANDARDS_MATRIX } from './data/standardsData';
 
 type TopSection =
   | 'book'
+  | 'labs'
+  | 'standards'
+  | 'classroom'
   | 'timetable'
   | 'projects'
   | 'exams'
   | 'certificates'
-  | 'references';
+  | 'references'
+  | 'flashcards';
 
 const ALL_MODULES: ModuleData[] = [
   ...MODULES_1_4,
@@ -72,14 +95,171 @@ export default function App() {
       return {};
     }
   });
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [localeCode, setLocaleCode] = useState<LocaleCode>(() => {
+    try { return (localStorage.getItem('jcma_locale_v1') as LocaleCode) || 'en-GB'; } catch { return 'en-GB'; }
+  });
+  const [role, setRole] = useState<UserRole>(() => {
+    try { return (localStorage.getItem('jcma_role_v1') as UserRole) || 'student'; } catch { return 'student'; }
+  });
+  const [printEdition, setPrintEdition] = useState<PrintEdition>(() => {
+    try { return (localStorage.getItem('jcma_edition_v1') as PrintEdition) || 'teacher'; } catch { return 'teacher'; }
+  });
+  const [fontScale, setFontScale] = useState<0 | 1 | 2>(() => {
+    try { return (Number(localStorage.getItem('jcma_font_scale_v1')) as 0 | 1 | 2) || 0; } catch { return 0; }
+  });
+  const [dyslexic, setDyslexic] = useState<boolean>(() => {
+    try { return localStorage.getItem('jcma_dyslexic_v1') === '1'; } catch { return false; }
+  });
+  const [highContrast, setHighContrast] = useState<boolean>(() => {
+    try { return localStorage.getItem('jcma_contrast_v1') === '1'; } catch { return false; }
+  });
+
+  const locale = LOCALES[localeCode] || LOCALES['en-GB'];
+  const { user, authReady } = useFirebaseAuth();
+  const cloudHydratedRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const prefsTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    try { localStorage.setItem(READ_STORAGE_KEY, JSON.stringify(readModules)); } catch { /* ignore */ }
+  }, [readModules]);
+
+  // Hydrate learner profile and progress from Firestore when signed in
+  useEffect(() => {
+    if (!authReady || !user) {
+      cloudHydratedRef.current = null;
+      return;
+    }
+    const uid = user.uid;
+    let cancelled = false;
+    (async () => {
+      try {
+        await ensureUserProfile(user, { role, localeCode, printEdition });
+        const remote = await loadLearningProgress(uid);
+        if (cancelled) return;
+        if (remote) {
+          setReadModules((prev) => {
+            const merged = { ...prev };
+            remote.readModules.forEach((id) => {
+              merged[id] = true;
+            });
+            return merged;
+          });
+          try {
+            const localRaw = localStorage.getItem(QUIZ_SCORES_KEY);
+            const localScores = localRaw
+              ? (JSON.parse(localRaw) as Record<string, { best: number; total: number }>)
+              : {};
+            const mergedScores = { ...localScores };
+            Object.entries(remote.quizScores).forEach(([k, v]) => {
+              if (!mergedScores[k] || v.best > mergedScores[k].best) {
+                mergedScores[k] = v;
+              }
+            });
+            localStorage.setItem(QUIZ_SCORES_KEY, JSON.stringify(mergedScores));
+            const localWpm = Number(localStorage.getItem('jcma_best_wpm_v1') || 0);
+            if (remote.bestWpm > localWpm) {
+              localStorage.setItem('jcma_best_wpm_v1', String(remote.bestWpm));
+            }
+          } catch { /* ignore */ }
+        }
+        cloudHydratedRef.current = uid;
+      } catch {
+        // Offline or permission error already logged by handleFirestoreError
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user?.uid]);
+
+  // Debounced save of reading progress, quiz scores, and typing best WPM
+  useEffect(() => {
+    if (!authReady || !user || cloudHydratedRef.current !== user.uid) return;
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    const uid = user.uid;
+    saveTimerRef.current = window.setTimeout(() => {
+      let quizScores: Record<string, { best: number; total: number }> = {};
+      let bestWpm = 0;
+      try {
+        const raw = localStorage.getItem(QUIZ_SCORES_KEY);
+        quizScores = raw ? JSON.parse(raw) : {};
+        bestWpm = Number(localStorage.getItem('jcma_best_wpm_v1') || 0);
+      } catch { /* ignore */ }
+      const readList = Object.entries(readModules)
+        .filter(([, done]) => done)
+        .map(([id]) => id);
+      saveLearningProgress(uid, { readModules: readList, quizScores, bestWpm }).catch(() => {});
+    }, 1200);
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, [authReady, user?.uid, readModules]);
+
+  // Debounced save of user preferences
+  useEffect(() => {
+    if (!authReady || !user || cloudHydratedRef.current !== user.uid) return;
+    if (prefsTimerRef.current) window.clearTimeout(prefsTimerRef.current);
+    const uid = user.uid;
+    const displayName = user.displayName || 'Learner';
+    prefsTimerRef.current = window.setTimeout(() => {
+      updateUserPreferences(uid, { displayName, role, localeCode, printEdition }).catch(() => {});
+    }, 1200);
+    return () => {
+      if (prefsTimerRef.current) window.clearTimeout(prefsTimerRef.current);
+    };
+  }, [authReady, user?.uid, role, localeCode, printEdition]);
+
+  useEffect(() => {
+    try { localStorage.setItem('jcma_locale_v1', localeCode); } catch { /* ignore */ }
+    document.documentElement.lang = localeCode;
+    document.documentElement.dir = locale.dir;
+  }, [localeCode, locale.dir]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(READ_STORAGE_KEY, JSON.stringify(readModules));
-    } catch {
-      // ignore storage errors
+      localStorage.setItem('jcma_role_v1', role);
+      localStorage.setItem('jcma_edition_v1', printEdition);
+      localStorage.setItem('jcma_font_scale_v1', String(fontScale));
+      localStorage.setItem('jcma_dyslexic_v1', dyslexic ? '1' : '0');
+      localStorage.setItem('jcma_contrast_v1', highContrast ? '1' : '0');
+    } catch { /* ignore */ }
+  }, [role, printEdition, fontScale, dyslexic, highContrast]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleClearAllData = () => {
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('jcma_')) toRemove.push(k);
+      }
+      toRemove.forEach((k) => localStorage.removeItem(k));
+    } catch { /* ignore */ }
+    setReadModules({});
+  };
+
+  const handleSearchSelect = (hit: SearchHit) => {
+    if (hit.target.type === 'module') {
+      openBookPage(hit.target.moduleId);
+    } else {
+      setSection(hit.target.section as TopSection);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [readModules]);
+  };
 
   const activeModule = useMemo(
     () => ALL_MODULES.find((m) => m.id === bookView) || null,
@@ -207,27 +387,34 @@ export default function App() {
   const prevModule = currentIdx > 0 ? ALL_MODULES[currentIdx - 1] : null;
   const nextModule = currentIdx >= 0 && currentIdx < ALL_MODULES.length - 1 ? ALL_MODULES[currentIdx + 1] : null;
 
-  const renderModuleArticle = (mod: ModuleData, isFullBook = false) => (
+  const renderModuleArticle = (mod: ModuleData, isFullBook = false) => {
+    const std = STANDARDS_MATRIX.find((s) => s.moduleNumber === mod.number);
+    const narrationText = `${mod.title}. ${mod.introduction} Learning objectives: ${mod.objectives.join('. ')}. ${mod.summary}`;
+
+    return (
     <article key={mod.id} className={`max-w-4xl mx-auto ${isFullBook ? 'print-break-before pt-8' : ''}`}>
       {/* Module Opener Banner */}
-      <header className="rounded-2xl bg-gradient-to-br from-blue-900 via-blue-800 to-teal-800 text-white p-7 sm:p-10 mb-8 print-avoid-break">
-        <div className="flex flex-wrap items-center justify-between gap-4 text-xs font-medium text-blue-100 mb-3">
+      <header className="rounded-2xl bg-gradient-to-br from-blue-900 via-blue-800 to-teal-800 text-white p-7 sm:p-10 mb-6 print-avoid-break">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-medium text-blue-100 mb-3">
           <span>
             Part {mod.partNumber} · Module {mod.number} of 20 · {mod.duration} · {mod.level}
           </span>
           {!isFullBook && (
-            <button
-              type="button"
-              onClick={() => toggleRead(mod.id)}
-              className={`no-print inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                readModules[mod.id]
-                  ? 'bg-emerald-500 text-white hover:bg-emerald-600'
-                  : 'bg-white/15 text-white hover:bg-white/25'
-              }`}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {readModules[mod.id] ? 'Completed' : 'Mark Read'}
-            </button>
+            <div className="no-print flex flex-wrap items-center gap-2">
+              <ReadAloudControl text={narrationText} locale={locale} />
+              <button
+                type="button"
+                onClick={() => toggleRead(mod.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  readModules[mod.id]
+                    ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                    : 'bg-white/15 text-white hover:bg-white/25'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {readModules[mod.id] ? 'Completed' : 'Mark Read'}
+              </button>
+            </div>
           )}
         </div>
         <h1 className="font-display text-3xl sm:text-4xl font-bold text-white text-balance leading-tight">
@@ -247,6 +434,31 @@ export default function App() {
           </ul>
         </div>
       </header>
+
+      {/* International Standards & Differentiated Learning Tracks */}
+      {std && (
+        <section className="mb-8 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 print-avoid-break space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-blue-800">
+              Standards: UK KS2 ({std.ukKs2}) · {std.csta1B} · {std.iste} · UNESCO: {std.unesco}
+            </span>
+            {!isFullBook && (
+              <button
+                type="button"
+                onClick={() => { setSection('standards'); window.scrollTo({ top: 0 }); }}
+                className="no-print text-blue-700 font-semibold hover:underline cursor-pointer"
+              >
+                Full Matrix →
+              </button>
+            )}
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-3 text-xs text-slate-700 pt-2 border-t border-slate-100">
+            <div><strong className="text-emerald-700">Support Track:</strong> {std.supportTrack}</div>
+            <div><strong className="text-blue-800">Core Track:</strong> {std.coreTrack}</div>
+            <div><strong className="text-amber-800">Stretch Track:</strong> {std.stretchTrack}</div>
+          </div>
+        </section>
+      )}
 
       {/* Chapters */}
       <div className="space-y-10">
@@ -290,6 +502,7 @@ export default function App() {
         moduleNumber={mod.number}
         moduleTitle={mod.title}
         assessment={mod.assessment}
+        printEdition={printEdition}
       />
 
       {/* Previous / Next Navigation (Single-module reader only) */}
@@ -337,10 +550,19 @@ export default function App() {
         </div>
       )}
     </article>
-  );
+    );
+  };
+
+  const a11yClasses = [
+    dyslexic ? 'a11y-dyslexic' : '',
+    fontScale === 1 ? 'a11y-scale-lg' : fontScale === 2 ? 'a11y-scale-xl' : '',
+    highContrast ? 'a11y-contrast' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col print-block">
+    <div dir={locale.dir} className={`min-h-screen bg-slate-50 text-slate-900 flex flex-col print-block ${a11yClasses}`}>
       {/* Top Bar — clean single-row, three-zone contract */}
       <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
@@ -361,18 +583,18 @@ export default function App() {
               onClick={() => openBookPage('front-matter')}
               className="font-display text-base sm:text-lg font-bold tracking-tight text-blue-900 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Junior Computer Mastery
+              {locale.brand}
             </button>
           </div>
 
           {/* Zone 2: 5 concise single-line nav links */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
             {[
-              { id: 'book', label: 'Textbook' },
-              { id: 'timetable', label: 'Timetable' },
-              { id: 'projects', label: 'Projects' },
-              { id: 'exams', label: 'Exams' },
-              { id: 'certificates', label: 'Certificates' },
+              { id: 'book', label: locale.navTextbook },
+              { id: 'labs', label: locale.navLabs },
+              { id: 'standards', label: locale.navStandards },
+              { id: 'classroom', label: locale.navTeacher },
+              { id: 'exams', label: locale.navExams },
             ].map((item) => (
               <button
                 key={item.id}
@@ -392,26 +614,116 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Search + 1 Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search textbook (Ctrl+K)"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Search className="w-4 h-4" />
+              <span className="hidden lg:inline">Ctrl+K</span>
+            </button>
             <button
               type="button"
               onClick={() => handlePrint(bookView === 'full-book' ? 'full' : 'page')}
               className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Printer className="w-4 h-4" />
-              Print Page
+              {locale.printBtn}
             </button>
+          </div>
+        </div>
+
+        {/* Utility Bar: Language, Role, Print Edition, Accessibility & Install */}
+        <div className="no-print border-t border-slate-100 bg-slate-50/90 px-4 sm:px-6 py-1.5">
+          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="inline-flex items-center gap-1">
+                <span className="hidden sm:inline text-slate-500">Language:</span>
+                <select
+                  aria-label="Select language"
+                  value={localeCode}
+                  onChange={(e) => setLocaleCode(e.target.value as LocaleCode)}
+                  className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-slate-800 cursor-pointer"
+                >
+                  {Object.values(LOCALES).map((loc) => (
+                    <option key={loc.code} value={loc.code}>{loc.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-1">
+                <span className="hidden sm:inline text-slate-500">Role:</span>
+                <select
+                  aria-label="Select user role"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-slate-800 cursor-pointer"
+                >
+                  <option value="student">{locale.roleStudent}</option>
+                  <option value="teacher">{locale.roleTeacher}</option>
+                  <option value="parent">{locale.roleParent}</option>
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-1">
+                <span className="hidden sm:inline text-slate-500">Print Edition:</span>
+                <select
+                  aria-label="Select print edition"
+                  value={printEdition}
+                  onChange={(e) => setPrintEdition(e.target.value as PrintEdition)}
+                  className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-slate-800 cursor-pointer"
+                >
+                  <option value="teacher">{locale.editionTeacher}</option>
+                  <option value="student">{locale.editionStudent}</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFontScale((s) => ((s + 1) % 3) as 0 | 1 | 2)}
+                className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer"
+                title="Adjust text size"
+              >
+                {fontScale === 0 ? 'A' : fontScale === 1 ? 'A+' : 'A++'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDyslexic((d) => !d)}
+                className={`px-2 py-0.5 rounded border cursor-pointer ${
+                  dyslexic ? 'bg-blue-700 text-white border-blue-700' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                Dyslexia Font
+              </button>
+              <button
+                type="button"
+                onClick={() => setHighContrast((c) => !c)}
+                className={`px-2 py-0.5 rounded border cursor-pointer ${
+                  highContrast ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                Contrast
+              </button>
+              <PWAInstallButton label={locale.installApp} />
+              <CloudSyncButton />
+            </div>
           </div>
         </div>
 
         {/* Mobile Secondary Scroll Bar */}
         <div className="md:hidden border-t border-slate-100 px-3 py-1.5 flex items-center gap-1 overflow-x-auto bg-white">
           {[
-            { id: 'book', label: 'Textbook' },
-            { id: 'timetable', label: 'Timetable' },
-            { id: 'projects', label: 'Projects' },
-            { id: 'exams', label: 'Exams' },
+            { id: 'book', label: locale.navTextbook },
+            { id: 'labs', label: locale.navLabs },
+            { id: 'standards', label: locale.navStandards },
+            { id: 'classroom', label: locale.navTeacher },
+            { id: 'flashcards', label: 'Flashcards' },
+            { id: 'exams', label: locale.navExams },
             { id: 'certificates', label: 'Certificates' },
             { id: 'references', label: 'References' },
           ].map((item) => (
@@ -460,10 +772,21 @@ export default function App() {
 
       {/* Main Content Shell */}
       <main ref={mainRef} className="flex-1 print-block">
+        {section === 'labs' && <InteractiveLabsView />}
+        {section === 'standards' && <StandardsView onOpenModule={openBookPage} />}
+        {section === 'flashcards' && <FlashcardsAndPlacement onOpenModule={openBookPage} />}
+        {section === 'classroom' && (
+          <TeacherDashboardView
+            role={role}
+            readModulesCount={completedModulesCount}
+            onOpenCertificates={() => { setSection('certificates'); window.scrollTo({ top: 0 }); }}
+            onClearAllData={handleClearAllData}
+          />
+        )}
         {section === 'timetable' && <TimetableView />}
         {section === 'projects' && <PortfolioView />}
         {section === 'exams' && <AssessmentExamView />}
-        {section === 'certificates' && <CertificatesView />}
+        {section === 'certificates' && <CertificatesView readModulesCount={completedModulesCount} />}
         {section === 'references' && <ReferenceView />}
 
         {section === 'book' && (
@@ -560,6 +883,34 @@ export default function App() {
                   className="w-full text-left px-3 py-2 rounded-lg text-[13.5px] text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   Teaching Guide &amp; Certificates
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSection('flashcards'); setSidebarOpen(false); }}
+                  className="w-full text-left px-3 py-2 rounded-lg text-[13.5px] text-blue-800 font-medium hover:bg-blue-50/60 cursor-pointer"
+                >
+                  Flashcards &amp; Placement Check
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSection('labs'); setSidebarOpen(false); }}
+                  className="w-full text-left px-3 py-2 rounded-lg text-[13.5px] text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Interactive Practice Labs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSection('standards'); setSidebarOpen(false); }}
+                  className="w-full text-left px-3 py-2 rounded-lg text-[13.5px] text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Global Standards Matrix
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSection('classroom'); setSidebarOpen(false); }}
+                  className="w-full text-left px-3 py-2 rounded-lg text-[13.5px] text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Classroom Gradebook
                 </button>
                 <button
                   type="button"
@@ -902,7 +1253,7 @@ export default function App() {
                     <section className="grid gap-8 lg:grid-cols-12 items-center">
                       <div className="lg:col-span-6 space-y-3">
                         <div className="text-xs font-semibold text-blue-700">
-                          Complete Digital Technology Textbook · Ages 10+
+                          Complete Digital Technology Textbook · {printEdition === 'student' ? 'Student Workbook Edition' : 'Teacher Answer Edition'} · Ages 10+
                         </div>
                         <h1 className="font-display text-4xl font-bold tracking-tight text-slate-900">
                           Junior Computer Mastery Academy
@@ -975,10 +1326,11 @@ export default function App() {
                   </article>
 
                   {/* Back Matter Sections */}
+                  <div className="print-break-before"><StandardsView /></div>
                   <div className="print-break-before"><TimetableView /></div>
                   <div className="print-break-before"><PortfolioView /></div>
                   <div className="print-break-before"><AssessmentExamView /></div>
-                  <div className="print-break-before"><CertificatesView /></div>
+                  <div className="print-break-before"><CertificatesView readModulesCount={completedModulesCount} /></div>
                   <div className="print-break-before"><ReferenceView /></div>
                   </div>
                 </div>
@@ -995,18 +1347,36 @@ export default function App() {
             Junior Computer Mastery Academy · Complete 20-Module, 42-Week Digital Technology Textbook
           </div>
           <div className="flex flex-wrap items-center gap-4">
+            <button type="button" onClick={() => setSection('standards')} className="hover:text-blue-700 cursor-pointer">
+              Standards Matrix
+            </button>
+            <button type="button" onClick={() => setSection('flashcards')} className="hover:text-blue-700 cursor-pointer">
+              Flashcards &amp; Placement
+            </button>
+            <button type="button" onClick={() => setSection('timetable')} className="hover:text-blue-700 cursor-pointer">
+              42-Week Timetable
+            </button>
+            <button type="button" onClick={() => setSection('projects')} className="hover:text-blue-700 cursor-pointer">
+              Projects (14)
+            </button>
             <button type="button" onClick={() => setSection('references')} className="hover:text-blue-700 cursor-pointer">
               Glossary &amp; References
             </button>
-            <button type="button" onClick={() => setSection('exams')} className="hover:text-blue-700 cursor-pointer">
-              Final Exam
-            </button>
             <button type="button" onClick={() => setSection('certificates')} className="hover:text-blue-700 cursor-pointer">
-              Certificate Templates
+              Certificates
             </button>
           </div>
         </div>
       </footer>
+
+      <GlobalSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        modules={ALL_MODULES}
+        placeholder={locale.searchPlaceholder}
+        onSelect={handleSearchSelect}
+      />
+      <OfflineIndicator />
     </div>
   );
 }
