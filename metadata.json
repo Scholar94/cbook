@@ -1,0 +1,6 @@
+{
+  "name": "Junior Computer Mastery Academy",
+  "description": "A complete 20-module, 42-week computer studies and digital technology textbook for children aged 10 years and above, covering computer fundamentals, Microsoft Office, graphic design, networking, Scratch, HTML/CSS, Python, and AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
